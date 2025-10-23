@@ -1,0 +1,67 @@
+meta:
+  version: 1
+  description: "Liberty OS VFaaS DFM rules (MVP)"
+
+globals:
+  # Geometry thresholds (mm, ratios)
+  large_part_dim_mm: 150          # flag big parts to consider casting
+  thin_section_z_mm: 12           # below this Z is “thin” for fixturing/chatter
+  min_fill_ratio: 0.35            # thin + sparse material → higher risk
+  low_fill_ratio_warn: 0.25       # general warning threshold
+  heavy_mass_kg: 5.0              # very rough mass hint for casting/ops
+  # Stock/clearance assumptions (only for messaging)
+  default_clearance_mm: 3
+
+checks:
+  # --- Size / stock selection / gross geometry --------------------------------
+  - id: LARGE_PART_CASTING_HINT
+    severity: low
+    message: "Large overall size may favor casting prior to machining."
+    suggestion: "Evaluate sand casting for rough stock to reduce CNC time."
+    when: "bbox_max > globals.large_part_dim_mm"
+
+  - id: THIN_Z_SECTION_RISK
+    severity: medium
+    message: "Part appears thin in Z; higher fixturing and chatter risk."
+    suggestion: "Increase stock thickness, add ribs, or adjust datum/fixture strategy."
+    when: "bbox_z < globals.thin_section_z_mm and fill_ratio < globals.min_fill_ratio"
+
+  - id: LOW_FILL_RATIO_COMPLEXITY
+    severity: low
+    message: "Low fill ratio suggests significant material removal or internal cavities."
+    suggestion: "Confirm internal features and reconsider stock/route selection."
+    when: "fill_ratio < globals.low_fill_ratio_warn"
+
+  - id: HEAVY_MASS_CASTING_HINT
+    severity: low
+    message: "Part mass is relatively high; casting may reduce machining time and tool wear."
+    suggestion: "Compare billet vs. casting route for cost/lead-time advantages."
+    when: "mass_kg > globals.heavy_mass_kg"
+
+  # --- Feature-aware rules (quiet if features not extracted yet) --------------
+  - id: HOLE_ASPECT_RATIO
+    severity: high
+    message: "High hole depth/diameter ratio may require special tooling and cycles."
+    suggestion: "Add pilot holes, break operations into steps, or reduce aspect ratio."
+    for_each: "holes"
+    when_each: "item.depth_mm / max(item.diameter_mm, 0.1) > 10.0"
+
+  - id: MANY_SMALL_HOLES
+    severity: low
+    message: "Many small holes increase cycle time (tool changes, peck drilling)."
+    suggestion: "Combine features where possible or relax counts/tolerances."
+    when: "feature_counts.get('hole', 0) >= 20"
+
+  # --- Sanity flags (only fire when inputs look degenerate) -------------------
+  - id: ZERO_VOLUME_INPUT
+    severity: high
+    message: "Model volume is zero or missing; quoting accuracy will be poor."
+    suggestion: "Verify the CAD body is a closed solid and re-export (STEP AP214/AP242, mm units)."
+    when: "volume <= 0"
+
+  - id: STOCK_VOLUME_EQUIVALENT_TO_BBOX
+    severity: low
+    message: "Stock block equals bbox with minimal clearance; verify fixturing space and tool access."
+    suggestion: "Increase clearance (e.g., {{globals.default_clearance_mm}} mm per side) or choose a larger stock."
+    when: "abs(block_volume - (bbox_x*bbox_y*bbox_z)) < 1e-6"
+

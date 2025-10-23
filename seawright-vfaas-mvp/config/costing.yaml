@@ -1,0 +1,42 @@
+units: mm
+
+# If shrinkwrap volume isn't provided by ingest, approximate it:
+#   shrinkwrap = part + shrinkwrap_alpha * (convex - part)
+shrinkwrap_alpha: 0.4
+
+# Material pricing (very rough starter values — tune later)
+materials:
+  Al6061:
+    density_g_cm3: 2.70
+    price_usd_per_kg: 6.0
+  Al7075:
+    density_g_cm3: 2.81
+    price_usd_per_kg: 12.0
+
+# Volumetric removal model (mm^3/sec or $/mm^3)
+mrr_mm3_s:
+  coarse: 500.0
+  medium: 10.0
+  fine: 1.0
+
+# If you prefer direct cost per mm^3, set values here (leave at 0 to use MRR)
+cost_per_mm3:
+  coarse: 0.0
+  medium: 0.0
+  fine: 0.0
+
+# Fixed times/costs
+setup_time_hr: 0.3
+probe_time_hr: 0.2
+
+machine_rates_usd_hr:
+  cnc_5axis: 180.0
+  cmm: 120.0
+  induction_furnace: 250.0
+
+overhead_fraction: 0.15
+margin_fraction: 0.25
+
+# Lead-time buffers
+lead_buffer_days: 5.0
+lead_p90_extra_days: 3.0

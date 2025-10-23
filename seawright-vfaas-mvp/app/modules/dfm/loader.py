@@ -1,0 +1,119 @@
+import os, yaml
+from dataclasses import dataclass
+from typing import Any, Dict, List
+
+_RULES_CACHE: Dict[str, Any] = {}
+
+def load_rules(path: str) -> Dict[str, Any]:
+    global _RULES_CACHE
+    if path in _RULES_CACHE:
+        return _RULES_CACHE[path]
+    with open(path, "r", encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    _RULES_CACHE[path] = data
+    return data
+
+@dataclass
+class RuleContext:
+    # flattened variables available to rule expressions
+    bbox_x: float
+    bbox_y: float
+    bbox_z: float
+    bbox_max: float
+    bbox_min: float
+    volume: float
+    block_volume: float
+    fill_ratio: float
+    mass_kg: float
+    material: str
+    feature_counts: Dict[str, int]
+    holes: List[Dict[str, float]]
+
+def build_context(part) -> RuleContext:
+    bbox = part.bbox_mm or [0,0,0]
+    bx, by, bz = float(bbox[0]), float(bbox[1]), float(bbox[2])
+    block_vol = float(part.block_volume_mm3 or 0.0)
+    vol = float(part.part_volume_mm3 or 0.0)
+    fill = (vol / block_vol) if block_vol > 0 else 1.0
+
+    # Normalize features for rule access
+    feature_counts: Dict[str, int] = {}
+    holes: List[Dict[str, float]] = []
+    for f in (part.features or []):
+        feature_counts[f.type] = feature_counts.get(f.type, 0) + 1
+        if f.type == "hole":
+            holes.append({
+                "diameter_mm": float(f.params.get("diameter_mm", 0.0)),
+                "depth_mm": float(f.params.get("depth_mm", 0.0)),
+            })
+
+    return RuleContext(
+        bbox_x=bx, bbox_y=by, bbox_z=bz,
+        bbox_max=max(bx, by, bz), bbox_min=min(bx, by, bz),
+        volume=vol, block_volume=block_vol, fill_ratio=fill,
+        mass_kg=float(part.mass_est_kg or 0.0),
+        material=str(part.material or "Unknown"),
+        feature_counts=feature_counts,
+        holes=holes,
+    )
+
+def _safe_eval(expr: str, scope: Dict[str, Any]) -> bool:
+    # Trusted, local YAML; restrict builtins anyway
+    return bool(eval(expr, {"__builtins__": {}}, scope))
+
+def evaluate_rules(part, rules_doc: Dict[str, Any]) -> List[Dict[str, Any]]:
+    globs = rules_doc.get("globals", {}) or {}
+    checks = rules_doc.get("checks", []) or []
+    ctx = build_context(part)
+
+    # Base scope exposed to rule expressions
+    scope = {
+        "globals": globs,
+        "bbox_x": ctx.bbox_x, "bbox_y": ctx.bbox_y, "bbox_z": ctx.bbox_z,
+        "bbox_max": ctx.bbox_max, "bbox_min": ctx.bbox_min,
+        "volume": ctx.volume, "block_volume": ctx.block_volume,
+        "fill_ratio": ctx.fill_ratio, "mass_kg": ctx.mass_kg,
+        "material": ctx.material,
+        "feature_counts": ctx.feature_counts,
+        "holes": ctx.holes,
+        "len": len, "max": max, "min": min, "abs": abs,  # handy safe funcs
+    }
+
+    findings: List[Dict[str, Any]] = []
+
+    for c in checks:
+        rid = c.get("id")
+        severity = c.get("severity", "low")
+        msg = c.get("message", "")
+        sug = c.get("suggestion", "")
+
+        # per-item loop (e.g., holes)
+        if "for_each" in c and "when_each" in c:
+            iterable_name = c["for_each"]
+            items = scope.get(iterable_name, [])
+            for item in items:
+                local_scope = scope.copy()
+                local_scope["item"] = item
+                try:
+                    if _safe_eval(c["when_each"], local_scope):
+                        findings.append({
+                            "code": rid, "severity": severity,
+                            "message": msg, "suggestion": sug
+                        })
+                except Exception:
+                    continue
+            continue
+
+        # single boolean expression
+        when = c.get("when")
+        if when:
+            try:
+                if _safe_eval(when, scope):
+                    findings.append({
+                        "code": rid, "severity": severity,
+                        "message": msg, "suggestion": sug
+                    })
+            except Exception:
+                continue
+
+    return findings

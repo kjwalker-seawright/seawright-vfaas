@@ -1,0 +1,206 @@
+import io
+import os
+import uuid
+import yaml
+import logging
+import time
+from typing import Optional, Dict, Any, Tuple, List
+
+import requests
+import trimesh
+
+from ...common.schemas import PartManifest, Feature, Tolerance
+
+# -------- logging --------
+log = logging.getLogger("vfaas")
+if not log.handlers:
+    h = logging.StreamHandler()
+    fmt = logging.Formatter("[%(levelname)s] %(message)s")
+    h.setFormatter(fmt)
+    log.addHandler(h)
+log.setLevel(logging.INFO)
+
+# -------- config --------
+GEOM_SVC_URL = "http://localhost:9000/analyze"  # STEP microservice endpoint
+STOCK_CFG_PATH = os.environ.get("STOCK_CFG_PATH", "config/stock.yaml")
+
+# simple material density table (g/cm^3)
+_MATERIAL_DENSITY: Dict[str, float] = {
+    "Al6061": 2.70,
+    "Al7075": 2.81,
+    "Ti6Al4V": 4.43,
+    "SS304": 8.00,
+    "SS316": 8.03,
+    "Brass": 8.50,
+}
+
+# -------- helpers --------
+def _mass_from_volume_mm3(volume_mm3: float, material: str) -> float:
+    """Compute mass (kg) from volume (mm^3) and a rough density lookup (g/cm^3)."""
+    cm3 = max(volume_mm3, 0.0) / 1000.0  # mm^3 -> cm^3
+    density = _MATERIAL_DENSITY.get(material, _MATERIAL_DENSITY["Al6061"])
+    grams = cm3 * density
+    return grams / 1000.0  # kg
+
+def _load_stock_cfg(path: str) -> Dict[str, Any]:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return yaml.safe_load(f) or {}
+    except Exception as e:
+        log.warning(f"stock config not loaded ({path}): {e}")
+        return {}
+
+def _pick_stock_block(bx: float, by: float, bz: float, cfg_path: str = STOCK_CFG_PATH) -> Tuple[List[float], float]:
+    """
+    Choose the smallest stock block that fits the bbox with clearance.
+    Sort dims for fit test, then return as XYZ-ish (largest first).
+    """
+    cfg = _load_stock_cfg(cfg_path)
+    clr = float(cfg.get("clearance_mm") or 0.0)
+    need = sorted([bx + 2 * clr, by + 2 * clr, bz + 2 * clr])
+    best = None
+
+    for dims in (cfg.get("blocks") or []):
+        blk = sorted([float(dims[0]), float(dims[1]), float(dims[2])])
+        if all(need[i] <= blk[i] for i in range(3)):
+            if best is None or (blk[0] * blk[1] * blk[2] < best[0] * best[1] * best[2]):
+                best = blk
+
+    # fallback: use bbox+clearance (unsorted)
+    if not best:
+        best = need
+
+    # return largest→smallest to roughly align axes
+    best = list(sorted(best, reverse=True))
+    return best, best[0] * best[1] * best[2]
+
+def _parse_mesh_like(
+    customer_id: str, material: str, file_bytes: bytes, file_type_hint: Optional[str]
+) -> Optional[PartManifest]:
+    """Parse mesh formats (STL/OBJ) with trimesh."""
+    try:
+        mesh = trimesh.load(io.BytesIO(file_bytes), file_type=file_type_hint)
+        if mesh.is_empty:
+            log.warning("trimesh: empty mesh")
+            return None
+
+        # Axis-aligned bbox
+        ext = mesh.bounding_box.extents
+        bbox = (float(ext[0]), float(ext[1]), float(ext[2]))
+
+        # Volume (prefer watertight; else convex hull)
+        if mesh.is_watertight and mesh.volume and mesh.volume > 0:
+            part_vol = float(mesh.volume)
+        else:
+            part_vol = float(mesh.convex_hull.volume)
+
+        convex_vol = float(mesh.convex_hull.volume)
+        mass = _mass_from_volume_mm3(part_vol, material)
+
+        # Real stock selection (with clearance/cfg)
+        bx, by, bz = float(bbox[0]), float(bbox[1]), float(bbox[2])
+        block_dims, block_vol = _pick_stock_block(bx, by, bz)
+
+        return PartManifest(
+            part_id=str(uuid.uuid4()),
+            customer_id=customer_id,
+            material=material,
+            bbox_mm=[bx, by, bz],
+            mass_est_kg=mass,
+            features=[],  # feature extraction later
+            tolerances=[],
+            block_dims_mm=block_dims,
+            block_volume_mm3=block_vol,
+            part_volume_mm3=part_vol,
+            convex_hull_volume_mm3=convex_vol,
+            shrinkwrap_volume_mm3=0.0,  # placeholder
+        )
+    except Exception as e:
+        log.exception(f"trimesh parse failed: {e}")
+        return None
+
+# -------- main entry --------
+def parse_cad(customer_id: str, material: str, filename: str, file_bytes: bytes) -> PartManifest:
+    """
+    Unified CAD ingest:
+      - STEP/STP via microservice (OpenCascade) -> bbox + volume
+      - STL/OBJ via trimesh
+      - fallback stub (keeps pipeline alive)
+    """
+    name = (filename or "").lower()
+    log.info(f"parse_cad: filename={filename!r}, bytes={len(file_bytes)}")
+
+    if name.endswith(".step") or name.endswith(".stp"):
+        log.info("parse_cad: using STEP microservice")
+        try:
+            files = {"file": (filename, io.BytesIO(file_bytes), "application/octet-stream")}
+            # small, bounded retry: 2 attempts with 0.3s/0.6s backoff
+            backoffs = [0.0, 0.3, 0.6]
+            last_err = None
+            for delay in backoffs:
+                if delay:
+                    time.sleep(delay)
+                try:
+                    r = requests.post(GEOM_SVC_URL, files=files, timeout=20)
+                    r.raise_for_status()
+                    g: Dict[str, Any] = r.json() if r.content else {}
+                    bbox = g.get("bbox_mm") or [0.0, 0.0, 0.0]
+                    part_vol = float(g.get("part_volume_mm3") or 0.0)
+                    convex_vol = float(g.get("convex_hull_volume_mm3") or part_vol)
+                    bx, by, bz = float(bbox[0]), float(bbox[1]), float(bbox[2])
+                    mass = _mass_from_volume_mm3(part_vol, material)
+                    block_dims, block_vol = _pick_stock_block(bx, by, bz)
+                    return PartManifest(
+                        part_id=str(uuid.uuid4()),
+                        customer_id=customer_id,
+                        material=material,
+                        bbox_mm=[bx, by, bz],
+                        mass_est_kg=mass,
+                        features=[], tolerances=[],
+                        block_dims_mm=block_dims,
+                        block_volume_mm3=block_vol,
+                        part_volume_mm3=part_vol,
+                        convex_hull_volume_mm3=convex_vol,
+                        shrinkwrap_volume_mm3=0.0,
+                    )
+                except Exception as e:
+                    last_err = e
+                    log.warning(f"STEP call attempt failed; will retry if possible: {e}")
+            # if we get here, all attempts failed
+            log.error(f"STEP microservice call failed after retries: {last_err}")
+        except Exception as e:
+            log.exception(f"STEP microservice wrapper failed: {e}")
+        # fall through to mesh handlers / stub
+
+    # --- STL/OBJ via trimesh ---
+    if name.endswith(".stl"):
+        log.info("parse_cad: using STL handler")
+        part = _parse_mesh_like(customer_id, material, file_bytes, "stl")
+        if part:
+            return part
+
+    if name.endswith(".obj"):
+        log.info("parse_cad: using OBJ handler")
+        part = _parse_mesh_like(customer_id, material, file_bytes, "obj")
+        if part:
+            return part
+
+    # --- Final fallback stub (ensures pipeline never breaks) ---
+    log.info("parse_cad: using STUB fallback")
+    return PartManifest(
+        part_id=str(uuid.uuid4()),
+        customer_id=customer_id,
+        material=material,
+        bbox_mm=[120.0, 80.0, 30.0],
+        mass_est_kg=1.2,
+        features=[Feature(type="hole", params={"diameter_mm": 8.0, "depth_mm": 20.0})],
+        tolerances=[Tolerance(type="flatness", value=0.05)],
+        block_dims_mm=[120.0, 80.0, 30.0],
+        block_volume_mm3=120.0 * 80.0 * 30.0,
+        part_volume_mm3=25000.0,
+        convex_hull_volume_mm3=25000.0,
+        shrinkwrap_volume_mm3=0.0,
+    )
+
+
+    

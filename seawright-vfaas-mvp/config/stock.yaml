@@ -1,0 +1,7 @@
+units: mm
+clearance_mm: 3         # margin on each side
+blocks:                 # example billet sizes; adjust to your catalog
+  - [180, 160, 110]
+  - [200, 160, 120]
+  - [220, 180, 120]
+  - [250, 200, 150]
