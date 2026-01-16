@@ -2,8 +2,8 @@ import io
 import os
 import uuid
 import yaml
-import logging
 import time
+import logging
 from typing import Optional, Dict, Any, Tuple, List
 
 import requests
@@ -21,7 +21,7 @@ if not log.handlers:
 log.setLevel(logging.INFO)
 
 # -------- config --------
-GEOM_SVC_URL = "http://localhost:9000/analyze"  # STEP microservice endpoint
+GEOM_SVC_URL = os.environ.get("VFASS_STEP_URL", "http://localhost:9000/analyze")
 STOCK_CFG_PATH = os.environ.get("STOCK_CFG_PATH", "config/stock.yaml")
 
 # simple material density table (g/cm^3)
@@ -107,13 +107,14 @@ def _parse_mesh_like(
             material=material,
             bbox_mm=[bx, by, bz],
             mass_est_kg=mass,
-            features=[],  # feature extraction later
+            features=[],  # feature extraction later for meshes
             tolerances=[],
             block_dims_mm=block_dims,
             block_volume_mm3=block_vol,
             part_volume_mm3=part_vol,
             convex_hull_volume_mm3=convex_vol,
             shrinkwrap_volume_mm3=0.0,  # placeholder
+            surface_area_mm2=0.0,        # not computed for mesh path (optional)
         )
     except Exception as e:
         log.exception(f"trimesh parse failed: {e}")
@@ -123,19 +124,19 @@ def _parse_mesh_like(
 def parse_cad(customer_id: str, material: str, filename: str, file_bytes: bytes) -> PartManifest:
     """
     Unified CAD ingest:
-      - STEP/STP via microservice (OpenCascade) -> bbox + volume
+      - STEP/STP via microservice (OpenCascade) -> bbox + volume + convex hull + surface area + holes
       - STL/OBJ via trimesh
       - fallback stub (keeps pipeline alive)
     """
     name = (filename or "").lower()
     log.info(f"parse_cad: filename={filename!r}, bytes={len(file_bytes)}")
 
+    # --- STEP path via microservice with small retry/backoff ---
     if name.endswith(".step") or name.endswith(".stp"):
         log.info("parse_cad: using STEP microservice")
         try:
             files = {"file": (filename, io.BytesIO(file_bytes), "application/octet-stream")}
-            # small, bounded retry: 2 attempts with 0.3s/0.6s backoff
-            backoffs = [0.0, 0.3, 0.6]
+            backoffs = [0.0, 0.3, 0.6]  # seconds
             last_err = None
             for delay in backoffs:
                 if delay:
@@ -144,29 +145,48 @@ def parse_cad(customer_id: str, material: str, filename: str, file_bytes: bytes)
                     r = requests.post(GEOM_SVC_URL, files=files, timeout=20)
                     r.raise_for_status()
                     g: Dict[str, Any] = r.json() if r.content else {}
+
                     bbox = g.get("bbox_mm") or [0.0, 0.0, 0.0]
-                    part_vol = float(g.get("part_volume_mm3") or 0.0)
-                    convex_vol = float(g.get("convex_hull_volume_mm3") or part_vol)
+                    pv = float(g.get("part_volume_mm3") or 0.0)
+                    convex_vol = float(g.get("convex_hull_volume_mm3") or pv)
+                    surface_area = float(g.get("surface_area_mm2") or 0.0)
+
                     bx, by, bz = float(bbox[0]), float(bbox[1]), float(bbox[2])
-                    mass = _mass_from_volume_mm3(part_vol, material)
+                    mass = _mass_from_volume_mm3(pv, material)
+
+                    # holes → features[]
+                    holes = g.get("holes") or []
+                    features: List[Feature] = []
+                    for h in holes:
+                        try:
+                            d = float(h.get("diameter_mm", 0.0))
+                            L = float(h.get("depth_mm", 0.0))
+                            if d > 0 and L > 0:
+                                features.append(Feature(type="hole", params={"diameter_mm": d, "depth_mm": L}))
+                        except Exception:
+                            pass
+
+                    # stock selection
                     block_dims, block_vol = _pick_stock_block(bx, by, bz)
+
                     return PartManifest(
                         part_id=str(uuid.uuid4()),
                         customer_id=customer_id,
                         material=material,
                         bbox_mm=[bx, by, bz],
                         mass_est_kg=mass,
-                        features=[], tolerances=[],
+                        features=features,
+                        tolerances=[],
                         block_dims_mm=block_dims,
                         block_volume_mm3=block_vol,
-                        part_volume_mm3=part_vol,
+                        part_volume_mm3=pv,
                         convex_hull_volume_mm3=convex_vol,
-                        shrinkwrap_volume_mm3=0.0,
+                        shrinkwrap_volume_mm3=0.0,     # approximated downstream via alpha if needed
+                        surface_area_mm2=surface_area,  # optional schema field
                     )
                 except Exception as e:
                     last_err = e
                     log.warning(f"STEP call attempt failed; will retry if possible: {e}")
-            # if we get here, all attempts failed
             log.error(f"STEP microservice call failed after retries: {last_err}")
         except Exception as e:
             log.exception(f"STEP microservice wrapper failed: {e}")
@@ -200,7 +220,5 @@ def parse_cad(customer_id: str, material: str, filename: str, file_bytes: bytes)
         part_volume_mm3=25000.0,
         convex_hull_volume_mm3=25000.0,
         shrinkwrap_volume_mm3=0.0,
+        surface_area_mm2=0.0,
     )
-
-
-    

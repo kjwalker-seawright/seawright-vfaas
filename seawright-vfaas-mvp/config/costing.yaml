@@ -15,9 +15,9 @@ materials:
 
 # Volumetric removal model (mm^3/sec or $/mm^3)
 mrr_mm3_s:
-  coarse: 500.0
-  medium: 10.0
-  fine: 1.0
+  coarse: 800.0
+  medium: 30.0
+  fine: 2.0
 
 # If you prefer direct cost per mm^3, set values here (leave at 0 to use MRR)
 cost_per_mm3:
@@ -26,11 +26,11 @@ cost_per_mm3:
   fine: 0.0
 
 # Fixed times/costs
-setup_time_hr: 0.3
+setup_time_hr: 0.75
 probe_time_hr: 0.2
 
 machine_rates_usd_hr:
-  cnc_5axis: 180.0
+  cnc_5axis: 150.0
   cmm: 120.0
   induction_furnace: 250.0
 

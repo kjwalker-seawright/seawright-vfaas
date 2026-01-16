@@ -18,12 +18,12 @@ class PartManifest(BaseModel):
     mass_est_kg: float = 0.0
     features: List[Feature] = Field(default_factory=list)
     tolerances: List[Tolerance] = Field(default_factory=list)
-    # NEW: geometry metrics for later costing/sim
     block_dims_mm: List[float] = Field(default_factory=lambda: [0,0,0])
     block_volume_mm3: float = 0.0
     part_volume_mm3: float = 0.0
     convex_hull_volume_mm3: float = 0.0
-    shrinkwrap_volume_mm3: float = 0.0  # placeholder until we implement
+    shrinkwrap_volume_mm3: float = 0.0
+    surface_area_mm2: float = 0.0
 
 class DFMItem(BaseModel):
     code: str
@@ -42,8 +42,12 @@ class Operation(BaseModel):
     est_time_hr: float = 0.0
 
 class RoutePlan(BaseModel):
+    # actual route that will be executed / quoted
     process_sequence: List[str]
     operations: List[Operation]
+    # recommended high-level route (e.g., ["casting","machining","qa"])
+    # can be the same as process_sequence if there's no difference
+    recommended_sequence: Optional[List[str]] = None
 
 class SimResult(BaseModel):
     total_cycle_time_hr: float

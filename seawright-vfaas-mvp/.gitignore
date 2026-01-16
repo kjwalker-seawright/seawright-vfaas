@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS
+.DS_Store
+
+# Databases
+*.db
+
+# Streamlit
+.streamlit/
+
+# Artifacts
+uploads/
+quotes/
+assets/generated/
+
+# Env
+.env
+
+# Logs
+*.log

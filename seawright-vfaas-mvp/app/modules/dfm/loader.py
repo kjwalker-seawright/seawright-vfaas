@@ -2,16 +2,20 @@ import os, yaml
 from dataclasses import dataclass
 from typing import Any, Dict, List
 
-_RULES_CACHE: Dict[str, Any] = {}
+_RULES_CACHE: Dict[str, Dict[str, Any]] = {}  # path -> {"mtime":float, "data":dict}
 
 def load_rules(path: str) -> Dict[str, Any]:
-    global _RULES_CACHE
-    if path in _RULES_CACHE:
-        return _RULES_CACHE[path]
-    with open(path, "r", encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
-    _RULES_CACHE[path] = data
-    return data
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        mtime = 0.0
+    cached = _RULES_CACHE.get(path)
+    if not cached or cached["mtime"] != mtime:
+        with open(path, "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+        _RULES_CACHE[path] = {"mtime": mtime, "data": data}
+    return _RULES_CACHE[path]["data"]
+
 
 @dataclass
 class RuleContext:
