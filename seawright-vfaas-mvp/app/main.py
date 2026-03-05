@@ -31,6 +31,8 @@ app.add_middleware(
 )
 
 JOBS: Dict[str, Job] = {}
+for _job in db_list_jobs(limit=500):
+    JOBS[_job.job_id] = _job
 
 UPLOAD_DIR = os.environ.get("VFASS_UPLOAD_DIR", "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -92,28 +94,25 @@ async def create_job(customer_id: str = Form(...), material: str = Form("Al6061"
     save_job(job)
     return job
 
-@app.get("/v1/vfaas/jobs", response_model=List[Job])
-async def list_jobs():
-    return list(JOBS.values())
-
 @app.get("/v1/vfaas/jobs/{job_id}", response_model=Job)
 async def get_job(job_id: str):
-    job = JOBS.get(job_id)
+    job = JOBS.get(job_id) or db_get_job(job_id)
     if not job:
         return JSONResponse(status_code=404, content={"error": "job not found"})
     return job
 
 @app.post("/v1/vfaas/jobs/{job_id}/rerun", response_model=Job)
 async def rerun_job(job_id: str):
-    job = JOBS.get(job_id)
+    job = JOBS.get(job_id) or db_get_job(job_id)
     if not job:
         return JSONResponse(status_code=404, content={"error": "job not found"})
     JOBS[job_id] = job.copy(update={"status": "QUOTE_READY"})
+    save_job(JOBS[job_id])
     return JOBS[job_id]
 
 @app.get("/v1/vfaas/jobs/{job_id}/quote.pdf")
 async def download_quote_pdf(job_id: str):
-    job = JOBS.get(job_id)
+    job = JOBS.get(job_id) or db_get_job(job_id)
     if not job:
         return JSONResponse(status_code=404, content={"error": "job not found"})
     # guard: ensure the job is complete enough
