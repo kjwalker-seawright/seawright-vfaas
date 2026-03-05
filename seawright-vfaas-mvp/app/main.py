@@ -22,9 +22,11 @@ from .db import ensure_db, save_job, get_job as db_get_job, list_jobs as db_list
 app = FastAPI(title="Seawright VFaaS MVP", version="0.1.0")
 ensure_db()
 
+_CORS_ORIGINS = os.environ.get("VFASS_CORS_ORIGINS", "http://localhost:8501").split(",")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],      # tighten later
+    allow_origins=_CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Dict, List
 
+from simpleeval import EvalWithCompoundTypes
+
 _RULES_CACHE: Dict[str, Dict[str, Any]] = {}  # path -> {"mtime":float, "data":dict}
 
 def load_rules(path: str) -> Dict[str, Any]:
@@ -66,9 +68,12 @@ def build_context(part) -> RuleContext:
         holes=holes,
     )
 
+_SAFE_FUNCS = {"len": len, "max": max, "min": min, "abs": abs}
+
 def _safe_eval(expr: str, scope: Dict[str, Any]) -> bool:
-    # Trusted, local YAML; restrict builtins anyway
-    return bool(eval(expr, {"__builtins__": {}}, scope))
+    """AST-sandboxed expression evaluator (simpleeval). No imports/lambdas/exec."""
+    evaluator = EvalWithCompoundTypes(names=scope, functions=_SAFE_FUNCS)
+    return bool(evaluator.eval(expr))
 
 def evaluate_rules(part, rules_doc: Dict[str, Any]) -> List[Dict[str, Any]]:
     globs_raw = rules_doc.get("globals", {}) or {}
@@ -87,7 +92,6 @@ def evaluate_rules(part, rules_doc: Dict[str, Any]) -> List[Dict[str, Any]]:
         "part_category": ctx.part_category,
         "feature_counts": ctx.feature_counts,
         "holes": ctx.holes,
-        "len": len, "max": max, "min": min, "abs": abs,  # handy safe funcs
     }
 
     findings: List[Dict[str, Any]] = []
