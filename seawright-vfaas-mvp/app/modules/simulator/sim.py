@@ -24,7 +24,7 @@ def _phase_volumes_mm3(part: PartManifest, cfg: Dict[str, Any]) -> Tuple[float, 
     fine = max(sw - pv, 0.0)
     return coarse, medium, fine
 
-def _machining_time_hr_from_volumes(coarse: float, medium: float, fine: float, cfg: Dict[str, Any]) -> float:
+def _machining_time_hr_from_volumes(coarse: float, medium: float, fine: float, cfg: Dict[str, Any], mrr_key: str = "mrr_mm3_s") -> float:
     # prefer direct cost_per_mm3? if all zero, use MRR
     cpm = cfg.get("cost_per_mm3", {}) or {}
     use_cost = any((cpm.get("coarse", 0), cpm.get("medium", 0), cpm.get("fine", 0)))
@@ -33,7 +33,7 @@ def _machining_time_hr_from_volumes(coarse: float, medium: float, fine: float, c
         # We'll convert cost to time downstream in costing; here return 0 and let costing handle it
         return 0.0
 
-    mrr = cfg.get("mrr_mm3_s", {}) or {}
+    mrr = cfg.get(mrr_key, {}) or {}
     mrr_coarse = max(float(mrr.get("coarse", 500.0)), 1e-6)
     mrr_medium = max(float(mrr.get("medium", 10.0)), 1e-6)
     mrr_fine = max(float(mrr.get("fine", 1.0)), 1e-6)
@@ -45,7 +45,11 @@ def simulate(route: RoutePlan, part: PartManifest) -> SimResult:
     cfg = _load_cfg(_COST_CFG_PATH)
 
     coarse, medium, fine = _phase_volumes_mm3(part, cfg)
-    machining_time_hr = _machining_time_hr_from_volumes(coarse, medium, fine, cfg)
+
+    # Select MRR profile by material class
+    material_class = getattr(part, "material_class", "metal")
+    mrr_key = "mrr_mm3_s_foam" if material_class == "foam" else "mrr_mm3_s"
+    machining_time_hr = _machining_time_hr_from_volumes(coarse, medium, fine, cfg, mrr_key=mrr_key)
 
     # add setup/probe to machining time
     setup_hr = float(cfg.get("setup_time_hr", 0.3))
@@ -56,7 +60,7 @@ def simulate(route: RoutePlan, part: PartManifest) -> SimResult:
     total = 0.0
     for op in route.operations:
         t = op.est_time_hr
-        if op.op == "machining":
+        if op.op in ("machining", "machining_dry"):
             # override with geometry-driven time
             t = machining_time_hr
             op.est_time_hr = t  # keep route consistent

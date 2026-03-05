@@ -30,6 +30,7 @@ class RuleContext:
     fill_ratio: float
     mass_kg: float
     material: str
+    material_class: str
     feature_counts: Dict[str, int]
     holes: List[Dict[str, float]]
 
@@ -57,6 +58,7 @@ def build_context(part) -> RuleContext:
         volume=vol, block_volume=block_vol, fill_ratio=fill,
         mass_kg=float(part.mass_est_kg or 0.0),
         material=str(part.material or "Unknown"),
+        material_class=str(getattr(part, "material_class", "metal")),
         feature_counts=feature_counts,
         holes=holes,
     )
@@ -77,7 +79,7 @@ def evaluate_rules(part, rules_doc: Dict[str, Any]) -> List[Dict[str, Any]]:
         "bbox_max": ctx.bbox_max, "bbox_min": ctx.bbox_min,
         "volume": ctx.volume, "block_volume": ctx.block_volume,
         "fill_ratio": ctx.fill_ratio, "mass_kg": ctx.mass_kg,
-        "material": ctx.material,
+        "material": ctx.material, "material_class": ctx.material_class,
         "feature_counts": ctx.feature_counts,
         "holes": ctx.holes,
         "len": len, "max": max, "min": min, "abs": abs,  # handy safe funcs

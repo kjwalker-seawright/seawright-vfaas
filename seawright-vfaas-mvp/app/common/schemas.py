@@ -24,6 +24,8 @@ class PartManifest(BaseModel):
     convex_hull_volume_mm3: float = 0.0
     shrinkwrap_volume_mm3: float = 0.0
     surface_area_mm2: float = 0.0
+    density_override_g_cm3: Optional[float] = None
+    material_class: str = "metal"  # "metal" | "foam" | "composite"
 
 class DFMItem(BaseModel):
     code: str

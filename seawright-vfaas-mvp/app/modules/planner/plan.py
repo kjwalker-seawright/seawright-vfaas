@@ -1,6 +1,31 @@
 from ...common.schemas import PartManifest, DFMFindings, RoutePlan, Operation
 
 def build_route(part: PartManifest, dfm: DFMFindings) -> RoutePlan:
+    material_class = getattr(part, "material_class", "metal")
+
+    if material_class == "foam":
+        return _route_foam(part, dfm)
+    return _route_metal(part, dfm)
+
+
+def _route_foam(part: PartManifest, dfm: DFMFindings) -> RoutePlan:
+    """Syntactic foam: dry/MQL machining, vacuum clean, dimensional inspection."""
+    sequence = ["machining_dry", "vacuum_clean", "QA"]
+    operations = [
+        Operation(op="machining_dry", machine_class="cnc_5axis",
+                  params={"coolant": "MQL_or_dry", "extraction": "HEPA"}, est_time_hr=1.5),
+        Operation(op="vacuum_clean", machine_class="manual_bench", est_time_hr=0.25),
+        Operation(op="QA", machine_class="cmm", est_time_hr=0.5),
+    ]
+    return RoutePlan(
+        process_sequence=sequence,
+        operations=operations,
+        recommended_sequence=sequence,
+    )
+
+
+def _route_metal(part: PartManifest, dfm: DFMFindings) -> RoutePlan:
+    """Standard CNC metal routing."""
     # Basic geometry numbers
     bbox = part.bbox_mm or [0.0, 0.0, 0.0]
     bbox_max = max(bbox) if bbox else 0.0

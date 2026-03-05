@@ -26,19 +26,39 @@ STOCK_CFG_PATH = os.environ.get("STOCK_CFG_PATH", "config/stock.yaml")
 
 # simple material density table (g/cm^3)
 _MATERIAL_DENSITY: Dict[str, float] = {
+    # Aluminum
     "Al6061": 2.70,
     "Al7075": 2.81,
-    "Ti6Al4V": 4.43,
+    # Stainless Steel
     "SS304": 8.00,
     "SS316": 8.03,
+    "303SS": 8.03,
+    # Titanium
+    "Ti6Al4V": 4.43,
+    # Brass
     "Brass": 8.50,
+    # Ductile Iron
+    "DuctileIron_65-45-12": 7.10,
+    # Syntactic Foam (representative midpoint — use density_override for exact grade)
+    "SyntacticFoam_LD": 0.42,
+    "SyntacticFoam_MD": 0.52,
+    "SyntacticFoam_HD": 0.65,
 }
 
 # -------- helpers --------
-def _mass_from_volume_mm3(volume_mm3: float, material: str) -> float:
+def _infer_material_class(material: str) -> str:
+    mat_lower = material.lower()
+    if "foam" in mat_lower or "syntactic" in mat_lower:
+        return "foam"
+    return "metal"
+
+def _mass_from_volume_mm3(volume_mm3: float, material: str, density_override: Optional[float] = None) -> float:
     """Compute mass (kg) from volume (mm^3) and a rough density lookup (g/cm^3)."""
     cm3 = max(volume_mm3, 0.0) / 1000.0  # mm^3 -> cm^3
-    density = _MATERIAL_DENSITY.get(material, _MATERIAL_DENSITY["Al6061"])
+    if density_override and density_override > 0:
+        density = density_override
+    else:
+        density = _MATERIAL_DENSITY.get(material, _MATERIAL_DENSITY["Al6061"])
     grams = cm3 * density
     return grams / 1000.0  # kg
 
@@ -75,9 +95,11 @@ def _pick_stock_block(bx: float, by: float, bz: float, cfg_path: str = STOCK_CFG
     return best, best[0] * best[1] * best[2]
 
 def _parse_mesh_like(
-    customer_id: str, material: str, file_bytes: bytes, file_type_hint: Optional[str]
+    customer_id: str, material: str, file_bytes: bytes, file_type_hint: Optional[str],
+    density_override: Optional[float] = None, material_class: Optional[str] = None,
 ) -> Optional[PartManifest]:
     """Parse mesh formats (STL/OBJ) with trimesh."""
+    mc = material_class or _infer_material_class(material)
     try:
         mesh = trimesh.load(io.BytesIO(file_bytes), file_type=file_type_hint)
         if mesh.is_empty:
@@ -95,7 +117,7 @@ def _parse_mesh_like(
             part_vol = float(mesh.convex_hull.volume)
 
         convex_vol = float(mesh.convex_hull.volume)
-        mass = _mass_from_volume_mm3(part_vol, material)
+        mass = _mass_from_volume_mm3(part_vol, material, density_override=density_override)
 
         # Real stock selection (with clearance/cfg)
         bx, by, bz = float(bbox[0]), float(bbox[1]), float(bbox[2])
@@ -115,21 +137,27 @@ def _parse_mesh_like(
             convex_hull_volume_mm3=convex_vol,
             shrinkwrap_volume_mm3=0.0,  # placeholder
             surface_area_mm2=0.0,        # not computed for mesh path (optional)
+            density_override_g_cm3=density_override,
+            material_class=mc,
         )
     except Exception as e:
         log.exception(f"trimesh parse failed: {e}")
         return None
 
 # -------- main entry --------
-def parse_cad(customer_id: str, material: str, filename: str, file_bytes: bytes) -> PartManifest:
+def parse_cad(
+    customer_id: str, material: str, filename: str, file_bytes: bytes,
+    density_override: Optional[float] = None, material_class: Optional[str] = None,
+) -> PartManifest:
     """
     Unified CAD ingest:
       - STEP/STP via microservice (OpenCascade) -> bbox + volume + convex hull + surface area + holes
       - STL/OBJ via trimesh
       - fallback stub (keeps pipeline alive)
     """
+    mc = material_class or _infer_material_class(material)
     name = (filename or "").lower()
-    log.info(f"parse_cad: filename={filename!r}, bytes={len(file_bytes)}")
+    log.info(f"parse_cad: filename={filename!r}, bytes={len(file_bytes)}, material_class={mc}")
 
     # --- STEP path via microservice with small retry/backoff ---
     if name.endswith(".step") or name.endswith(".stp"):
@@ -152,7 +180,7 @@ def parse_cad(customer_id: str, material: str, filename: str, file_bytes: bytes)
                     surface_area = float(g.get("surface_area_mm2") or 0.0)
 
                     bx, by, bz = float(bbox[0]), float(bbox[1]), float(bbox[2])
-                    mass = _mass_from_volume_mm3(pv, material)
+                    mass = _mass_from_volume_mm3(pv, material, density_override=density_override)
 
                     # holes → features[]
                     holes = g.get("holes") or []
@@ -183,6 +211,8 @@ def parse_cad(customer_id: str, material: str, filename: str, file_bytes: bytes)
                         convex_hull_volume_mm3=convex_vol,
                         shrinkwrap_volume_mm3=0.0,     # approximated downstream via alpha if needed
                         surface_area_mm2=surface_area,  # optional schema field
+                        density_override_g_cm3=density_override,
+                        material_class=mc,
                     )
                 except Exception as e:
                     last_err = e
@@ -195,13 +225,15 @@ def parse_cad(customer_id: str, material: str, filename: str, file_bytes: bytes)
     # --- STL/OBJ via trimesh ---
     if name.endswith(".stl"):
         log.info("parse_cad: using STL handler")
-        part = _parse_mesh_like(customer_id, material, file_bytes, "stl")
+        part = _parse_mesh_like(customer_id, material, file_bytes, "stl",
+                               density_override=density_override, material_class=mc)
         if part:
             return part
 
     if name.endswith(".obj"):
         log.info("parse_cad: using OBJ handler")
-        part = _parse_mesh_like(customer_id, material, file_bytes, "obj")
+        part = _parse_mesh_like(customer_id, material, file_bytes, "obj",
+                               density_override=density_override, material_class=mc)
         if part:
             return part
 
@@ -221,4 +253,6 @@ def parse_cad(customer_id: str, material: str, filename: str, file_bytes: bytes)
         convex_hull_volume_mm3=25000.0,
         shrinkwrap_volume_mm3=0.0,
         surface_area_mm2=0.0,
+        density_override_g_cm3=density_override,
+        material_class=mc,
     )

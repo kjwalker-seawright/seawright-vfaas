@@ -3,8 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import os, hashlib
 from fastapi.responses import FileResponse
-from typing import Dict
-from typing import List
+from typing import Dict, List, Optional
 import uuid
 import requests
 
@@ -58,7 +57,13 @@ def _save_upload(filename: str, data: bytes) -> dict:
 
 
 @app.post("/v1/vfaas/jobs", response_model=Job)
-async def create_job(customer_id: str = Form(...), material: str = Form("Al6061"), file: UploadFile = File(...)):
+async def create_job(
+    customer_id: str = Form(...),
+    material: str = Form("Al6061"),
+    file: UploadFile = File(...),
+    density_override: Optional[float] = Form(None),
+    material_class: Optional[str] = Form(None),
+):
     data = await file.read()
     job_id = str(uuid.uuid4())
 
@@ -66,7 +71,10 @@ async def create_job(customer_id: str = Form(...), material: str = Form("Al6061"
     src = _save_upload(file.filename, data)
 
     # 2) normal flow
-    part = parse_cad(customer_id=customer_id, material=material, filename=file.filename, file_bytes=data)
+    part = parse_cad(
+        customer_id=customer_id, material=material, filename=file.filename,
+        file_bytes=data, density_override=density_override, material_class=material_class,
+    )
     dfm = run_dfm_rules(part)
     route = build_route(part, dfm)
     sim = simulate(route, part)

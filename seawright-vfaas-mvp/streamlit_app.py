@@ -18,16 +18,30 @@ if "current_job" not in st.session_state:
 with st.sidebar:
     st.subheader("Upload a Part")
     customer_id = st.text_input("Customer ID", value="demo")
-    material = st.selectbox("Material", ["Al6061", "Al7075", "SS304", "SS316", "Ti6Al4V", "Brass"])
+    material = st.selectbox("Material", [
+        "Al6061", "Al7075", "SS304", "SS316", "Ti6Al4V", "Brass",
+        "303SS", "DuctileIron_65-45-12",
+        "SyntacticFoam_LD", "SyntacticFoam_MD", "SyntacticFoam_HD",
+    ])
+    density_override = None
+    if material.startswith("SyntacticFoam"):
+        density_override = st.number_input(
+            "Density override (g/cm3) — leave 0 to use default for grade",
+            min_value=0.0, max_value=2.0, value=0.0, step=0.01,
+        )
+        if density_override == 0.0:
+            density_override = None
     file = st.file_uploader("CAD File (.step/.stp/.stl/.obj)", type=["step", "stp", "stl", "obj"])
     go = st.button("Analyze & Quote")
 
 col1, col2 = st.columns([1, 1])
 
 
-def post_job(customer_id: str, material: str, file):
+def post_job(customer_id: str, material: str, file, density_override=None):
     files = {"file": (file.name, io.BytesIO(file.read()), "application/octet-stream")}
     data = {"customer_id": customer_id, "material": material}
+    if density_override is not None:
+        data["density_override"] = str(density_override)
     r = requests.post(f"{API}/v1/vfaas/jobs", data=data, files=files, timeout=60)
     r.raise_for_status()
     return r.json()
@@ -106,7 +120,7 @@ job = st.session_state.current_job
 # If user clicked Analyze & Quote with a file, create a new job
 if go and file:
     with st.spinner("Analyzing geometry, running DFM, simulating, and quoting…"):
-        job = post_job(customer_id, material, file)
+        job = post_job(customer_id, material, file, density_override=density_override)
         st.session_state.current_job = job  # persist for future reruns
 
 # If we have a job (from this run or a previous one), show summary + DFM + buttons

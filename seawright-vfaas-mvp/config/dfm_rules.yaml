@@ -65,3 +65,41 @@ checks:
     suggestion: "Increase clearance (e.g., {{globals.default_clearance_mm}} mm per side) or choose a larger stock."
     when: "abs(block_volume - (bbox_x*bbox_y*bbox_z)) < 1e-6"
 
+  # --- Syntactic Foam Rules (only fire when material_class == "foam") ----------
+
+  - id: FOAM_MIN_WALL_THICKNESS
+    severity: high
+    message: "Thin wall sections in syntactic foam risk fracture during machining or in service."
+    suggestion: "Increase wall thickness to minimum 3.0 mm. For structural applications, 5.0 mm recommended."
+    when: "material_class == 'foam' and bbox_min < 3.0"
+
+  - id: FOAM_DUST_EXTRACTION_REQUIRED
+    severity: medium
+    message: "Syntactic foam machining generates hazardous microsphere dust. HEPA extraction mandatory."
+    suggestion: "Process note: dry or MQL machining only. No flood coolant. HEPA dust extraction required."
+    when: "material_class == 'foam'"
+
+  - id: FOAM_NO_FLOOD_COOLANT
+    severity: high
+    message: "Flood coolant must not be used with syntactic foam (moisture absorption degrades material)."
+    suggestion: "Use dry machining or minimum quantity lubrication (MQL) only."
+    when: "material_class == 'foam'"
+
+  - id: FOAM_THERMAL_SENSITIVITY
+    severity: medium
+    message: "Syntactic foam resin matrix may soften above 80C. Aggressive cuts risk thermal damage."
+    suggestion: "Reduce feed rate on finishing passes. Monitor surface temperature. Use air blast cooling."
+    when: "material_class == 'foam' and fill_ratio < 0.4"
+
+  - id: FOAM_DEPTH_RATING_WALL_CHECK
+    severity: high
+    message: "Low fill ratio in foam part suggests thin-walled pressure vessel geometry. Verify wall thickness meets depth rating requirements."
+    suggestion: "Request customer operating depth and verify crush pressure safety factor >= 2.5x for subsea applications."
+    when: "material_class == 'foam' and fill_ratio < 0.35"
+
+  - id: FOAM_THREAD_INSERT_REQUIRED
+    severity: medium
+    message: "Holes detected in foam part. Syntactic foam cannot be directly tapped — metallic inserts (helicoil or bonded) required for any threaded interface."
+    suggestion: "Confirm thread specifications and specify insert type. Add insert installation to assembly plan."
+    when: "material_class == 'foam' and feature_counts.get('hole', 0) > 0"
+
