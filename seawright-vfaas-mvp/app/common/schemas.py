@@ -24,6 +24,9 @@ class PartManifest(BaseModel):
     convex_hull_volume_mm3: float = 0.0
     shrinkwrap_volume_mm3: float = 0.0
     surface_area_mm2: float = 0.0
+    density_override_g_cm3: Optional[float] = None
+    material_class: str = "metal"  # "metal" | "foam" | "composite"
+    part_category: str = "general_cnc"  # "general_cnc" | "hydraulic_manifold" | "foam_structure"
 
 class DFMItem(BaseModel):
     code: str
@@ -69,6 +72,17 @@ class QuotePackage(BaseModel):
     p90_days: float
     artifacts: Dict[str, Any] = Field(default_factory=dict)
 
+class InspectionTest(BaseModel):
+    test_type: str
+    description: str = ""
+    acceptance_criteria: Dict[str, Any] = Field(default_factory=dict)
+    est_time_hr: float = 0.0
+
+class InspectionPlan(BaseModel):
+    tests: List[InspectionTest] = Field(default_factory=list)
+    total_est_time_hr: float = 0.0
+    notes: List[str] = Field(default_factory=list)
+
 class Job(BaseModel):
     job_id: str
     status: str
@@ -76,6 +90,7 @@ class Job(BaseModel):
     dfm: Optional[DFMFindings] = None
     route: Optional[RoutePlan] = None
     sim: Optional[SimResult] = None
+    inspection: Optional[InspectionPlan] = None
     costlead: Optional[CostLead] = None
     quote: Optional[QuotePackage] = None
     source_file: Optional[Dict[str, Any]] = None

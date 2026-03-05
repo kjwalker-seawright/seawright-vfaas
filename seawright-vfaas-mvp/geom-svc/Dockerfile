@@ -1,6 +1,3 @@
-# Use a conda-forge base so we can install pythonocc-core reliably
-FROM condaforge/miniforge3:24.7.1-0
-# (top stays the same)
 FROM --platform=linux/amd64 condaforge/miniforge3:24.7.1-0
 
 USER root

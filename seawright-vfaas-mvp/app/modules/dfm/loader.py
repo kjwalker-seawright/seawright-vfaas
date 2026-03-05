@@ -1,6 +1,9 @@
 import os, yaml
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any, Dict, List
+
+from simpleeval import EvalWithCompoundTypes
 
 _RULES_CACHE: Dict[str, Dict[str, Any]] = {}  # path -> {"mtime":float, "data":dict}
 
@@ -30,6 +33,8 @@ class RuleContext:
     fill_ratio: float
     mass_kg: float
     material: str
+    material_class: str
+    part_category: str
     feature_counts: Dict[str, int]
     holes: List[Dict[str, float]]
 
@@ -57,16 +62,22 @@ def build_context(part) -> RuleContext:
         volume=vol, block_volume=block_vol, fill_ratio=fill,
         mass_kg=float(part.mass_est_kg or 0.0),
         material=str(part.material or "Unknown"),
+        material_class=str(getattr(part, "material_class", "metal")),
+        part_category=str(getattr(part, "part_category", "general_cnc")),
         feature_counts=feature_counts,
         holes=holes,
     )
 
+_SAFE_FUNCS = {"len": len, "max": max, "min": min, "abs": abs}
+
 def _safe_eval(expr: str, scope: Dict[str, Any]) -> bool:
-    # Trusted, local YAML; restrict builtins anyway
-    return bool(eval(expr, {"__builtins__": {}}, scope))
+    """AST-sandboxed expression evaluator (simpleeval). No imports/lambdas/exec."""
+    evaluator = EvalWithCompoundTypes(names=scope, functions=_SAFE_FUNCS)
+    return bool(evaluator.eval(expr))
 
 def evaluate_rules(part, rules_doc: Dict[str, Any]) -> List[Dict[str, Any]]:
-    globs = rules_doc.get("globals", {}) or {}
+    globs_raw = rules_doc.get("globals", {}) or {}
+    globs = SimpleNamespace(**globs_raw)
     checks = rules_doc.get("checks", []) or []
     ctx = build_context(part)
 
@@ -77,10 +88,10 @@ def evaluate_rules(part, rules_doc: Dict[str, Any]) -> List[Dict[str, Any]]:
         "bbox_max": ctx.bbox_max, "bbox_min": ctx.bbox_min,
         "volume": ctx.volume, "block_volume": ctx.block_volume,
         "fill_ratio": ctx.fill_ratio, "mass_kg": ctx.mass_kg,
-        "material": ctx.material,
+        "material": ctx.material, "material_class": ctx.material_class,
+        "part_category": ctx.part_category,
         "feature_counts": ctx.feature_counts,
         "holes": ctx.holes,
-        "len": len, "max": max, "min": min, "abs": abs,  # handy safe funcs
     }
 
     findings: List[Dict[str, Any]] = []
@@ -97,7 +108,7 @@ def evaluate_rules(part, rules_doc: Dict[str, Any]) -> List[Dict[str, Any]]:
             items = scope.get(iterable_name, [])
             for item in items:
                 local_scope = scope.copy()
-                local_scope["item"] = item
+                local_scope["item"] = SimpleNamespace(**item) if isinstance(item, dict) else item
                 try:
                     if _safe_eval(c["when_each"], local_scope):
                         findings.append({

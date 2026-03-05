@@ -18,16 +18,35 @@ if "current_job" not in st.session_state:
 with st.sidebar:
     st.subheader("Upload a Part")
     customer_id = st.text_input("Customer ID", value="demo")
-    material = st.selectbox("Material", ["Al6061", "Al7075", "SS304", "SS316", "Ti6Al4V", "Brass"])
+    material = st.selectbox("Material", [
+        "Al6061", "Al7075", "SS304", "SS316", "Ti6Al4V", "Brass",
+        "303SS", "DuctileIron_65-45-12",
+        "SyntacticFoam_LD", "SyntacticFoam_MD", "SyntacticFoam_HD",
+    ])
+    cat_options = ["general_cnc", "hydraulic_manifold", "foam_structure"]
+    cat_default = 2 if material.startswith("SyntacticFoam") else 0
+    part_category = st.selectbox("Part Category", cat_options, index=cat_default)
+    density_override = None
+    if material.startswith("SyntacticFoam"):
+        density_override = st.number_input(
+            "Density override (g/cm3) — leave 0 to use default for grade",
+            min_value=0.0, max_value=2.0, value=0.0, step=0.01,
+        )
+        if density_override == 0.0:
+            density_override = None
     file = st.file_uploader("CAD File (.step/.stp/.stl/.obj)", type=["step", "stp", "stl", "obj"])
     go = st.button("Analyze & Quote")
 
 col1, col2 = st.columns([1, 1])
 
 
-def post_job(customer_id: str, material: str, file):
+def post_job(customer_id: str, material: str, file, density_override=None, part_category=None):
     files = {"file": (file.name, io.BytesIO(file.read()), "application/octet-stream")}
     data = {"customer_id": customer_id, "material": material}
+    if density_override is not None:
+        data["density_override"] = str(density_override)
+    if part_category:
+        data["part_category"] = part_category
     r = requests.post(f"{API}/v1/vfaas/jobs", data=data, files=files, timeout=60)
     r.raise_for_status()
     return r.json()
@@ -106,7 +125,7 @@ job = st.session_state.current_job
 # If user clicked Analyze & Quote with a file, create a new job
 if go and file:
     with st.spinner("Analyzing geometry, running DFM, simulating, and quoting…"):
-        job = post_job(customer_id, material, file)
+        job = post_job(customer_id, material, file, density_override=density_override, part_category=part_category)
         st.session_state.current_job = job  # persist for future reruns
 
 # If we have a job (from this run or a previous one), show summary + DFM + buttons
@@ -156,6 +175,16 @@ if job:
                     f" font-size:0.8em; font-weight:600;'>{sev_label}</span>"
                 )
                 st.markdown(f"{badge} &nbsp; {msg}", unsafe_allow_html=True)
+
+        # Inspection Plan (if present)
+        inspection = job.get("inspection")
+        if inspection and inspection.get("tests"):
+            st.subheader("Inspection Plan")
+            for t in inspection["tests"]:
+                desc = t.get("description") or t["test_type"].replace("_", " ").title()
+                criteria = t.get("acceptance_criteria", {})
+                criteria_str = ", ".join(f"{k}: {v}" for k, v in criteria.items()) if criteria else "Per drawing"
+                st.write(f"**{desc}** — {criteria_str} ({t['est_time_hr']:.2f} hr)")
 
     # CAD download for current job
     cad_bytes = None

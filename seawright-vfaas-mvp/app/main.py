@@ -3,8 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import os, hashlib
 from fastapi.responses import FileResponse
-from typing import Dict
-from typing import List
+from typing import Dict, List, Optional
 import uuid
 import requests
 
@@ -15,6 +14,7 @@ from .modules.dfm.rules import run_dfm_rules
 from .modules.planner.plan import build_route
 from .modules.simulator.sim import simulate
 from .modules.costing.cost import cost_and_lead
+from .modules.inspection.plan import generate_inspection_plan
 from .modules.quote.build import build_quote
 from .modules.quote.pdf_gen import generate_quote_pdf
 from .db import ensure_db, save_job, get_job as db_get_job, list_jobs as db_list_jobs
@@ -22,15 +22,19 @@ from .db import ensure_db, save_job, get_job as db_get_job, list_jobs as db_list
 app = FastAPI(title="Seawright VFaaS MVP", version="0.1.0")
 ensure_db()
 
+_CORS_ORIGINS = os.environ.get("VFASS_CORS_ORIGINS", "http://localhost:8501").split(",")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],      # tighten later
+    allow_origins=_CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 JOBS: Dict[str, Job] = {}
+for _job in db_list_jobs(limit=500):
+    JOBS[_job.job_id] = _job
 
 UPLOAD_DIR = os.environ.get("VFASS_UPLOAD_DIR", "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -56,7 +60,14 @@ def _save_upload(filename: str, data: bytes) -> dict:
 
 
 @app.post("/v1/vfaas/jobs", response_model=Job)
-async def create_job(customer_id: str = Form(...), material: str = Form("Al6061"), file: UploadFile = File(...)):
+async def create_job(
+    customer_id: str = Form(...),
+    material: str = Form("Al6061"),
+    file: UploadFile = File(...),
+    density_override: Optional[float] = Form(None),
+    material_class: Optional[str] = Form(None),
+    part_category: Optional[str] = Form(None),
+):
     data = await file.read()
     job_id = str(uuid.uuid4())
 
@@ -64,10 +75,15 @@ async def create_job(customer_id: str = Form(...), material: str = Form("Al6061"
     src = _save_upload(file.filename, data)
 
     # 2) normal flow
-    part = parse_cad(customer_id=customer_id, material=material, filename=file.filename, file_bytes=data)
+    part = parse_cad(
+        customer_id=customer_id, material=material, filename=file.filename,
+        file_bytes=data, density_override=density_override, material_class=material_class,
+        part_category=part_category,
+    )
     dfm = run_dfm_rules(part)
     route = build_route(part, dfm)
     sim = simulate(route, part)
+    inspection = generate_inspection_plan(route, part)
     costlead = cost_and_lead(route, sim, part)
     quote = build_quote(part_id=part.part_id, costlead=costlead)
 
@@ -85,35 +101,42 @@ async def create_job(customer_id: str = Form(...), material: str = Form("Al6061"
     job = Job(
         job_id=job_id,
         status="QUOTE_READY",
-        part=part, dfm=dfm, route=route, sim=sim, costlead=costlead, quote=quote,
+        part=part, dfm=dfm, route=route, sim=sim, inspection=inspection,
+        costlead=costlead, quote=quote,
         # source_file=src,   # <-- use this instead if you added the field in schema
     )
     JOBS[job_id] = job
     save_job(job)
     return job
 
-@app.get("/v1/vfaas/jobs", response_model=List[Job])
-async def list_jobs():
-    return list(JOBS.values())
+def _get_or_cache(job_id: str):
+    """Fetch from in-memory cache, falling back to DB (and backfilling cache)."""
+    job = JOBS.get(job_id)
+    if not job:
+        job = db_get_job(job_id)
+        if job:
+            JOBS[job_id] = job
+    return job
 
 @app.get("/v1/vfaas/jobs/{job_id}", response_model=Job)
 async def get_job(job_id: str):
-    job = JOBS.get(job_id)
+    job = _get_or_cache(job_id)
     if not job:
         return JSONResponse(status_code=404, content={"error": "job not found"})
     return job
 
 @app.post("/v1/vfaas/jobs/{job_id}/rerun", response_model=Job)
 async def rerun_job(job_id: str):
-    job = JOBS.get(job_id)
+    job = _get_or_cache(job_id)
     if not job:
         return JSONResponse(status_code=404, content={"error": "job not found"})
     JOBS[job_id] = job.copy(update={"status": "QUOTE_READY"})
+    save_job(JOBS[job_id])
     return JOBS[job_id]
 
 @app.get("/v1/vfaas/jobs/{job_id}/quote.pdf")
 async def download_quote_pdf(job_id: str):
-    job = JOBS.get(job_id)
+    job = _get_or_cache(job_id)
     if not job:
         return JSONResponse(status_code=404, content={"error": "job not found"})
     # guard: ensure the job is complete enough
@@ -131,7 +154,7 @@ async def list_jobs(limit: int = 25):
 
 @app.get("/v1/vfaas/jobs/{job_id}/cad")
 async def download_cad(job_id: str):
-    job = JOBS.get(job_id) or db_get_job(job_id)
+    job = _get_or_cache(job_id)
     if not job:
         return JSONResponse(status_code=404, content={"error": "job not found"})
 
