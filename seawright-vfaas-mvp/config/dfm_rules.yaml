@@ -103,3 +103,99 @@ checks:
     suggestion: "Confirm thread specifications and specify insert type. Add insert installation to assembly plan."
     when: "material_class == 'foam' and feature_counts.get('hole', 0) > 0"
 
+  # --- Hydraulic Manifold Rules (metal parts with bore features) -----------------
+  # Standards: NFPA T2.6.1, ASME B31.3, SAE J1926, ISO 6149, ISO 3601, ISO 4406
+
+  # Wall Thickness
+  - id: HYD_WALL_THICKNESS_BORE_DENSITY
+    severity: high
+    message: "High bore density relative to block volume suggests potential wall thickness violations between passages."
+    suggestion: "Verify minimum 4mm wall thickness between all adjacent passages at working pressures ≥6.3 MPa (900 PSI). Minimum 3mm permitted below 6.3 MPa. Account for drill wander on deep holes (add 1mm for L/D >15:1)."
+    when: "material_class == 'metal' and feature_counts.get('hole', 0) >= 8 and fill_ratio < 0.45"
+
+  - id: HYD_WALL_THICKNESS_SMALL_BLOCK
+    severity: medium
+    message: "Compact block with multiple bores — elevated risk of insufficient inter-passage wall thickness."
+    suggestion: "For manifold blocks, initial sizing should be ≥5x the largest cavity diameter. Verify all inter-bore walls meet minimum 4mm at rated pressure."
+    when: "material_class == 'metal' and feature_counts.get('hole', 0) >= 6 and bbox_max < 150"
+
+  # Drill Depth
+  - id: HYD_DEEP_HOLE_ADVISORY
+    severity: medium
+    message: "Hole with depth/diameter ratio >15:1 detected. Peck drilling required; drill wander may reduce effective wall thickness."
+    suggestion: "Add 1mm wall thickness allowance adjacent to deep holes. Verify chip evacuation strategy (peck cycle, through-coolant tooling)."
+    for_each: "holes"
+    when_each: "item.depth_mm / max(item.diameter_mm, 0.1) > 15.0 and item.depth_mm / max(item.diameter_mm, 0.1) <= 25.0"
+
+  - id: HYD_DEEP_HOLE_GUN_DRILL
+    severity: high
+    message: "Hole with depth/diameter ratio >25:1 detected. Standard drilling not feasible — gun drilling or BTA required."
+    suggestion: "Redesign to reduce passage depth, add intermediate access holes (process plugs), or plan for gun drilling (adds cost and lead time). Max recommended L/D for twist drills is 25:1."
+    for_each: "holes"
+    when_each: "item.depth_mm / max(item.diameter_mm, 0.1) > 25.0"
+
+  # Crosshole Deburring
+  - id: HYD_CROSSHOLE_DEBURR_MODERATE
+    severity: medium
+    message: "Manifold geometry with multiple holes will require crosshole deburring at each passage intersection."
+    suggestion: "Estimate crosshole intersections by perpendicular face-pair product (e.g., 4 holes on front × 3 on top = ~12 intersections). Flat estimate: ~1.5 per hole feature. Each requires individual deburring (15-30 sec CNC in-process, or 4-6 min manual per intersection in aluminum). Consider CNC-integrated deburring tooling (HEULE COFA-X, Xebec Back Burr Cutter) for production efficiency."
+    when: "material_class == 'metal' and feature_counts.get('hole', 0) >= 6 and feature_counts.get('hole', 0) < 15"
+
+  - id: HYD_CROSSHOLE_DEBURR_HEAVY
+    severity: high
+    message: "Complex manifold with many hole features — significant deburring effort required. Consider thermal deburring (TEM) or abrasive flow machining for cost-effective batch processing."
+    suggestion: "At >15 holes, manual deburring becomes a major cost driver (potentially 2+ hours). Evaluate thermal deburring or extrude hone for batch efficiency. Ensure all intersections are accessible for post-deburr inspection (borescope)."
+    when: "material_class == 'metal' and feature_counts.get('hole', 0) >= 15"
+
+  # Sealing & Ports
+  - id: HYD_ORING_GROOVE_SURFACE_FINISH
+    severity: medium
+    message: "Hydraulic manifold with cartridge valve cavities requires O-ring boss port surfaces to meet Ra 0.4-0.8 µm (16-32 µin) for dynamic seals per ISO 3601-2 / AS568."
+    suggestion: "Verify all valve cavity sealing surfaces meet surface finish requirements. O-ring compression ratio: 6-20% dynamic, 15-30% static. Groove fill must not exceed 85%. Use commercially produced port contour cutting tools for SAE J1926 / ISO 6149 ports."
+    when: "material_class == 'metal' and feature_counts.get('hole', 0) >= 4"
+
+  - id: HYD_PORT_THREAD_STANDARD
+    severity: low
+    message: "Hydraulic manifold with port features detected. Verify port thread standard matches customer specification (SAE J1926, ISO 6149, ISO 1179, or ISO 9974)."
+    suggestion: "For new designs, ISO 6149 (metric straight thread O-ring) is the recommended standard per SAE. SAE J1926 (UN/UNF) is legacy but widely used in US naval/military applications. Confirm thread standard, O-ring size (AS568/ISO 3601), and working pressure rating before machining. Use commercially produced port contour cutting tools."
+    when: "material_class == 'metal' and feature_counts.get('hole', 0) >= 4"
+
+  - id: HYD_PROCESS_PLUG_COUNT
+    severity: low
+    message: "Complex passage network detected. Multiple process plugs (screw plugs, flanges) will be required to seal internal drilling access points."
+    suggestion: "Count all non-port drilling access points and specify process plugs in BOM. Ensure all plug locations are accessible for installation (torque wrench clearance) and future inspection. Use SAE straight-thread O-ring plugs for reliable sealing."
+    when: "material_class == 'metal' and feature_counts.get('hole', 0) >= 10"
+
+  # Material & Pressure
+  - id: HYD_MATERIAL_PRESSURE_ALUMINUM
+    severity: high
+    message: "Aluminum manifold block with high bore density. Verify working pressure does not exceed 21 MPa (3,000 PSI) for aluminum alloy forgings."
+    suggestion: "Aluminum alloys (6061, 7075) are limited to ~21 MPa working pressure. For higher pressures, specify steel (4140, 4340) or ductile iron (65-45-12). Include material certification and pressure rating validation per NFPA T2.6.1."
+    when: "material_class == 'metal' and ('Al' in material or 'al' in material) and feature_counts.get('hole', 0) >= 6"
+
+  - id: HYD_MATERIAL_PRESSURE_CAST_IRON
+    severity: medium
+    message: "Cast iron manifold block. Verify working pressure does not exceed 6.3 MPa (900 PSI) for standard cast iron grades."
+    suggestion: "Standard cast iron (HT20-40) is limited to 6.3 MPa. For higher pressures, use ASTM A536 grade 65-45-12 ductile iron (validated per NFPA T2.6.1 for hydraulic manifold applications)."
+    when: "material_class == 'metal' and ('Iron' in material or 'iron' in material) and feature_counts.get('hole', 0) >= 4"
+
+  # Flow & Cleanliness
+  - id: HYD_PASSAGE_SIZING_SMALL_BORES
+    severity: low
+    message: "Small-diameter holes detected in manifold geometry. Verify passage diameters are adequate for system flow rate to keep fluid velocity within limits."
+    suggestion: "Velocity limits: suction lines 2-4 ft/s (0.6-1.2 m/s), return 10-15 ft/s (3-4.6 m/s), pressure 15-25 ft/s (4.6-7.6 m/s). Return passages should be 20-40% larger than pressure passages. Max recommended velocity in any manifold passage: 12 m/s."
+    for_each: "holes"
+    when_each: "item.diameter_mm < 4.0 and material_class == 'metal'"
+
+  - id: HYD_CLEANLINESS_SPEC_REQUIRED
+    severity: medium
+    message: "Hydraulic manifold requires a cleanliness specification (ISO 4406 or NAS 1638). Cleanliness target drives deburring method, cleaning process, and particle count verification."
+    suggestion: "Default: ISO 17/15/12 (NAS 6-7) suitable for proportional valves and most naval requirements. Servo valves require ISO 16/14/11 or tighter. Confirm with customer before production. Cleanliness drives ~80% of post-machining quality issues."
+    when: "material_class == 'metal' and feature_counts.get('hole', 0) >= 6"
+
+  # --- Future: Require geometry service extensions ---
+  # HYD_WALL_EXACT — bore-to-bore minimum distance (needs BRepExtrema)
+  # HYD_CROSSHOLE_EXACT — intersection detection (needs axis-overlap computation)
+  # HYD_PORT_AUTO_CLASSIFY — port schedule from counterbore dimensions (SAE J1926/ISO 6149)
+  # HYD_BORE_FACE_DENSITY — per-face bore density (needs hole-axis grouping in geom svc)
+

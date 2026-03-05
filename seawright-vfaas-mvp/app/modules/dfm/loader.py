@@ -1,5 +1,6 @@
 import os, yaml
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any, Dict, List
 
 _RULES_CACHE: Dict[str, Dict[str, Any]] = {}  # path -> {"mtime":float, "data":dict}
@@ -70,7 +71,8 @@ def _safe_eval(expr: str, scope: Dict[str, Any]) -> bool:
     return bool(eval(expr, {"__builtins__": {}}, scope))
 
 def evaluate_rules(part, rules_doc: Dict[str, Any]) -> List[Dict[str, Any]]:
-    globs = rules_doc.get("globals", {}) or {}
+    globs_raw = rules_doc.get("globals", {}) or {}
+    globs = SimpleNamespace(**globs_raw)
     checks = rules_doc.get("checks", []) or []
     ctx = build_context(part)
 
@@ -102,7 +104,7 @@ def evaluate_rules(part, rules_doc: Dict[str, Any]) -> List[Dict[str, Any]]:
             items = scope.get(iterable_name, [])
             for item in items:
                 local_scope = scope.copy()
-                local_scope["item"] = item
+                local_scope["item"] = SimpleNamespace(**item) if isinstance(item, dict) else item
                 try:
                     if _safe_eval(c["when_each"], local_scope):
                         findings.append({
