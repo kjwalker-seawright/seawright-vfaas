@@ -14,6 +14,7 @@ from .modules.dfm.rules import run_dfm_rules
 from .modules.planner.plan import build_route
 from .modules.simulator.sim import simulate
 from .modules.costing.cost import cost_and_lead
+from .modules.inspection.plan import generate_inspection_plan
 from .modules.quote.build import build_quote
 from .modules.quote.pdf_gen import generate_quote_pdf
 from .db import ensure_db, save_job, get_job as db_get_job, list_jobs as db_list_jobs
@@ -80,6 +81,7 @@ async def create_job(
     dfm = run_dfm_rules(part)
     route = build_route(part, dfm)
     sim = simulate(route, part)
+    inspection = generate_inspection_plan(route, part)
     costlead = cost_and_lead(route, sim, part)
     quote = build_quote(part_id=part.part_id, costlead=costlead)
 
@@ -97,7 +99,8 @@ async def create_job(
     job = Job(
         job_id=job_id,
         status="QUOTE_READY",
-        part=part, dfm=dfm, route=route, sim=sim, costlead=costlead, quote=quote,
+        part=part, dfm=dfm, route=route, sim=sim, inspection=inspection,
+        costlead=costlead, quote=quote,
         # source_file=src,   # <-- use this instead if you added the field in schema
     )
     JOBS[job_id] = job

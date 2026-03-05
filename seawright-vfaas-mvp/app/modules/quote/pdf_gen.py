@@ -39,6 +39,20 @@ def _mk_table(data, col_widths: Optional[List[float]] = None) -> Table:
     return t
 
 
+def _format_criteria(criteria: dict) -> str:
+    """Render acceptance_criteria dict as a human-readable string for PDF."""
+    parts = []
+    for k, v in criteria.items():
+        if k == "requirement":
+            continue
+        label = k.replace("_", " ").title()
+        parts.append(f"{label}: {v}")
+    req = criteria.get("requirement")
+    if req:
+        parts.append(req)
+    return "; ".join(parts) if parts else "Per specification"
+
+
 def _cost_breakdown_rows(job: Job) -> Tuple[List[List[str]], float, float]:
     """
     Return rows for the Cost Breakdown table.
@@ -287,6 +301,26 @@ def generate_quote_pdf(job: Job) -> str:
     rows, _, _ = _cost_breakdown_rows(job)
     elems.append(_mk_table(rows, col_widths=[2.8 * inch, doc.width - 2.8 * inch]))
     elems.append(Spacer(1, 10))
+
+    # Inspection Requirements
+    if job.inspection and job.inspection.tests:
+        elems.append(Paragraph("<b>Inspection Requirements</b>", h2))
+        elems.append(Spacer(1, 4))
+        insp_rows: List[List[str]] = [["Test", "Acceptance Criteria", "Est. Time"]]
+        for t in job.inspection.tests:
+            criteria_str = _format_criteria(t.acceptance_criteria)
+            desc = t.description or t.test_type.replace("_", " ").title()
+            insp_rows.append([desc, criteria_str, f"{t.est_time_hr:.2f} hr"])
+        insp_rows.append(["Total Inspection Time", "", f"{job.inspection.total_est_time_hr:.2f} hr"])
+        col_w_test = 2.0 * inch
+        col_w_time = 1.0 * inch
+        col_w_criteria = doc.width - col_w_test - col_w_time
+        elems.append(_mk_table(insp_rows, col_widths=[col_w_test, col_w_criteria, col_w_time]))
+        elems.append(Spacer(1, 6))
+        if job.inspection.notes:
+            notes_text = "<br/>".join(f"• {n}" for n in job.inspection.notes)
+            elems.append(Paragraph(notes_text, normal))
+        elems.append(Spacer(1, 10))
 
     # Assumptions
     elems.append(Paragraph("<b>Assumptions</b>", h2))

@@ -72,6 +72,17 @@ class QuotePackage(BaseModel):
     p90_days: float
     artifacts: Dict[str, Any] = Field(default_factory=dict)
 
+class InspectionTest(BaseModel):
+    test_type: str
+    description: str = ""
+    acceptance_criteria: Dict[str, Any] = Field(default_factory=dict)
+    est_time_hr: float = 0.0
+
+class InspectionPlan(BaseModel):
+    tests: List[InspectionTest] = Field(default_factory=list)
+    total_est_time_hr: float = 0.0
+    notes: List[str] = Field(default_factory=list)
+
 class Job(BaseModel):
     job_id: str
     status: str
@@ -79,6 +90,7 @@ class Job(BaseModel):
     dfm: Optional[DFMFindings] = None
     route: Optional[RoutePlan] = None
     sim: Optional[SimResult] = None
+    inspection: Optional[InspectionPlan] = None
     costlead: Optional[CostLead] = None
     quote: Optional[QuotePackage] = None
     source_file: Optional[Dict[str, Any]] = None

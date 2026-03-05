@@ -176,6 +176,16 @@ if job:
                 )
                 st.markdown(f"{badge} &nbsp; {msg}", unsafe_allow_html=True)
 
+        # Inspection Plan (if present)
+        inspection = job.get("inspection")
+        if inspection and inspection.get("tests"):
+            st.subheader("Inspection Plan")
+            for t in inspection["tests"]:
+                desc = t.get("description") or t["test_type"].replace("_", " ").title()
+                criteria = t.get("acceptance_criteria", {})
+                criteria_str = ", ".join(f"{k}: {v}" for k, v in criteria.items()) if criteria else "Per drawing"
+                st.write(f"**{desc}** — {criteria_str} ({t['est_time_hr']:.2f} hr)")
+
     # CAD download for current job
     cad_bytes = None
     try:
