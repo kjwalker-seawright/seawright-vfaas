@@ -109,16 +109,25 @@ async def create_job(
     save_job(job)
     return job
 
+def _get_or_cache(job_id: str):
+    """Fetch from in-memory cache, falling back to DB (and backfilling cache)."""
+    job = JOBS.get(job_id)
+    if not job:
+        job = db_get_job(job_id)
+        if job:
+            JOBS[job_id] = job
+    return job
+
 @app.get("/v1/vfaas/jobs/{job_id}", response_model=Job)
 async def get_job(job_id: str):
-    job = JOBS.get(job_id) or db_get_job(job_id)
+    job = _get_or_cache(job_id)
     if not job:
         return JSONResponse(status_code=404, content={"error": "job not found"})
     return job
 
 @app.post("/v1/vfaas/jobs/{job_id}/rerun", response_model=Job)
 async def rerun_job(job_id: str):
-    job = JOBS.get(job_id) or db_get_job(job_id)
+    job = _get_or_cache(job_id)
     if not job:
         return JSONResponse(status_code=404, content={"error": "job not found"})
     JOBS[job_id] = job.copy(update={"status": "QUOTE_READY"})
@@ -127,7 +136,7 @@ async def rerun_job(job_id: str):
 
 @app.get("/v1/vfaas/jobs/{job_id}/quote.pdf")
 async def download_quote_pdf(job_id: str):
-    job = JOBS.get(job_id) or db_get_job(job_id)
+    job = _get_or_cache(job_id)
     if not job:
         return JSONResponse(status_code=404, content={"error": "job not found"})
     # guard: ensure the job is complete enough
@@ -145,7 +154,7 @@ async def list_jobs(limit: int = 25):
 
 @app.get("/v1/vfaas/jobs/{job_id}/cad")
 async def download_cad(job_id: str):
-    job = JOBS.get(job_id) or db_get_job(job_id)
+    job = _get_or_cache(job_id)
     if not job:
         return JSONResponse(status_code=404, content={"error": "job not found"})
 
