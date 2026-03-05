@@ -52,6 +52,13 @@ def _infer_material_class(material: str) -> str:
         return "foam"
     return "metal"
 
+def _infer_part_category(material_class: str, part_category: Optional[str] = None) -> str:
+    if part_category:
+        return part_category
+    if material_class == "foam":
+        return "foam_structure"
+    return "general_cnc"
+
 def _mass_from_volume_mm3(volume_mm3: float, material: str, density_override: Optional[float] = None) -> float:
     """Compute mass (kg) from volume (mm^3) and a rough density lookup (g/cm^3)."""
     cm3 = max(volume_mm3, 0.0) / 1000.0  # mm^3 -> cm^3
@@ -97,9 +104,11 @@ def _pick_stock_block(bx: float, by: float, bz: float, cfg_path: str = STOCK_CFG
 def _parse_mesh_like(
     customer_id: str, material: str, file_bytes: bytes, file_type_hint: Optional[str],
     density_override: Optional[float] = None, material_class: Optional[str] = None,
+    part_category: Optional[str] = None,
 ) -> Optional[PartManifest]:
     """Parse mesh formats (STL/OBJ) with trimesh."""
     mc = material_class or _infer_material_class(material)
+    pc = _infer_part_category(mc, part_category)
     try:
         mesh = trimesh.load(io.BytesIO(file_bytes), file_type=file_type_hint)
         if mesh.is_empty:
@@ -139,6 +148,7 @@ def _parse_mesh_like(
             surface_area_mm2=0.0,        # not computed for mesh path (optional)
             density_override_g_cm3=density_override,
             material_class=mc,
+            part_category=pc,
         )
     except Exception as e:
         log.exception(f"trimesh parse failed: {e}")
@@ -148,6 +158,7 @@ def _parse_mesh_like(
 def parse_cad(
     customer_id: str, material: str, filename: str, file_bytes: bytes,
     density_override: Optional[float] = None, material_class: Optional[str] = None,
+    part_category: Optional[str] = None,
 ) -> PartManifest:
     """
     Unified CAD ingest:
@@ -156,6 +167,7 @@ def parse_cad(
       - fallback stub (keeps pipeline alive)
     """
     mc = material_class or _infer_material_class(material)
+    pc = _infer_part_category(mc, part_category)
     name = (filename or "").lower()
     log.info(f"parse_cad: filename={filename!r}, bytes={len(file_bytes)}, material_class={mc}")
 
@@ -213,6 +225,7 @@ def parse_cad(
                         surface_area_mm2=surface_area,  # optional schema field
                         density_override_g_cm3=density_override,
                         material_class=mc,
+                        part_category=pc,
                     )
                 except Exception as e:
                     last_err = e
@@ -226,14 +239,16 @@ def parse_cad(
     if name.endswith(".stl"):
         log.info("parse_cad: using STL handler")
         part = _parse_mesh_like(customer_id, material, file_bytes, "stl",
-                               density_override=density_override, material_class=mc)
+                               density_override=density_override, material_class=mc,
+                               part_category=pc)
         if part:
             return part
 
     if name.endswith(".obj"):
         log.info("parse_cad: using OBJ handler")
         part = _parse_mesh_like(customer_id, material, file_bytes, "obj",
-                               density_override=density_override, material_class=mc)
+                               density_override=density_override, material_class=mc,
+                               part_category=pc)
         if part:
             return part
 
@@ -255,4 +270,5 @@ def parse_cad(
         surface_area_mm2=0.0,
         density_override_g_cm3=density_override,
         material_class=mc,
+        part_category=pc,
     )

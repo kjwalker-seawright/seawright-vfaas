@@ -26,6 +26,7 @@ class PartManifest(BaseModel):
     surface_area_mm2: float = 0.0
     density_override_g_cm3: Optional[float] = None
     material_class: str = "metal"  # "metal" | "foam" | "composite"
+    part_category: str = "general_cnc"  # "general_cnc" | "hydraulic_manifold" | "foam_structure"
 
 class DFMItem(BaseModel):
     code: str

@@ -23,6 +23,9 @@ with st.sidebar:
         "303SS", "DuctileIron_65-45-12",
         "SyntacticFoam_LD", "SyntacticFoam_MD", "SyntacticFoam_HD",
     ])
+    cat_options = ["general_cnc", "hydraulic_manifold", "foam_structure"]
+    cat_default = 2 if material.startswith("SyntacticFoam") else 0
+    part_category = st.selectbox("Part Category", cat_options, index=cat_default)
     density_override = None
     if material.startswith("SyntacticFoam"):
         density_override = st.number_input(
@@ -37,11 +40,13 @@ with st.sidebar:
 col1, col2 = st.columns([1, 1])
 
 
-def post_job(customer_id: str, material: str, file, density_override=None):
+def post_job(customer_id: str, material: str, file, density_override=None, part_category=None):
     files = {"file": (file.name, io.BytesIO(file.read()), "application/octet-stream")}
     data = {"customer_id": customer_id, "material": material}
     if density_override is not None:
         data["density_override"] = str(density_override)
+    if part_category:
+        data["part_category"] = part_category
     r = requests.post(f"{API}/v1/vfaas/jobs", data=data, files=files, timeout=60)
     r.raise_for_status()
     return r.json()
@@ -120,7 +125,7 @@ job = st.session_state.current_job
 # If user clicked Analyze & Quote with a file, create a new job
 if go and file:
     with st.spinner("Analyzing geometry, running DFM, simulating, and quoting…"):
-        job = post_job(customer_id, material, file, density_override=density_override)
+        job = post_job(customer_id, material, file, density_override=density_override, part_category=part_category)
         st.session_state.current_job = job  # persist for future reruns
 
 # If we have a job (from this run or a previous one), show summary + DFM + buttons

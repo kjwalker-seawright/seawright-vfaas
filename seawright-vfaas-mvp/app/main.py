@@ -63,6 +63,7 @@ async def create_job(
     file: UploadFile = File(...),
     density_override: Optional[float] = Form(None),
     material_class: Optional[str] = Form(None),
+    part_category: Optional[str] = Form(None),
 ):
     data = await file.read()
     job_id = str(uuid.uuid4())
@@ -74,6 +75,7 @@ async def create_job(
     part = parse_cad(
         customer_id=customer_id, material=material, filename=file.filename,
         file_bytes=data, density_override=density_override, material_class=material_class,
+        part_category=part_category,
     )
     dfm = run_dfm_rules(part)
     route = build_route(part, dfm)

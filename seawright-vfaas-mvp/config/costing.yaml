@@ -73,6 +73,9 @@ machine_rates_usd_hr:
   cmm: 120.0
   induction_furnace: 250.0
   manual_bench: 65.0
+  assembly_bench: 75.0
+  test_stand_hydraulic: 95.0
+  particle_counter: 85.0
 
 overhead_fraction: 0.15
 margin_fraction: 0.25
@@ -80,3 +83,12 @@ margin_fraction: 0.25
 # Lead-time buffers
 lead_buffer_days: 5.0
 lead_p90_extra_days: 3.0
+
+# Hydraulic task defaults (reference values for future feature-count-driven timing)
+hydraulic_defaults:
+  pressure_test_hold_min: 15
+  pressure_test_hold_min_naval: 30
+  cleanliness_target_iso: "17/15/12"
+  proof_pressure_factor: 1.5
+  flush_cycles_aluminum: 5
+  flush_cycles_steel: 7
